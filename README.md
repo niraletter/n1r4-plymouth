@@ -1,4 +1,4 @@
-# n1r4-boot
+# N1R4 Plymouth theme
 
 Lightweight Catppuccin Mocha typewriter boot splash (Plymouth) + matching desktop wallpaper sync.
 

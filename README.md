@@ -1,16 +1,20 @@
-# N1R4 Plymouth theme
+# N1R4 Plymouth Theme
 
-Lightweight Catppuccin Mocha typewriter boot splash (Plymouth) + matching desktop wallpaper sync.
+**Catppuccin Mocha typewriter Plymouth splash with per-boot synced desktop wallpapers.**
 
-On every fresh boot, the kernel's `/proc/sys/kernel/random/boot_id` deterministically selects one variant from `variants/` (`0x<first2hex> % N`). Both Plymouth and your desktop wallpaper use the same formula, so the boot animation transitions into the exact same logo on your desktop — with zero initramfs rebuilds between reboots.
+<p align="center">
+  <img src="assets/variant-1.png" alt="N1R4 Boot — Variant 1" width="720">
+</p>
 
-## How It Works
+Each cold boot selects one variant from `/proc/sys/kernel/random/boot_id` (`0x<first2hex> % N`). Plymouth and your desktop wallpaper resolve the same index, handing off seamlessly from boot to desktop without rebuilding initramfs between reboots.
 
-- **Sprite composition (Plymouth `script` plugin):** Splits each ASCII block wordmark into per-letter 8-bit indexed PNG sprites (`~17 KiB` total for 3 variants; only the active variant's `~5.5 KiB` is decoded at boot).
-- **Synced wallpaper:** A user systemd oneshot sets the matching lossless `#1E1E2E` wallpaper on login (`noctalia`, `swww`, `awww`, `hyprpaper`, `swaybg`, or `gsettings`).
-- **Zero dependencies to build:** `scripts/build.py` uses only the Python 3 standard library.
+## Variants
 
-## Quick Start
+| Variant 1 | Variant 2 | Variant 3 |
+| :---: | :---: | :---: |
+| ![Variant 1](assets/variant-1.png) | ![Variant 2](assets/variant-2.png) | ![Variant 3](assets/variant-3.png) |
+
+## Install
 
 ```sh
 git clone https://github.com/niraletter/n1r4-boot.git
@@ -18,56 +22,32 @@ cd n1r4-boot
 sudo ./install.sh
 ```
 
-Reboot to see it live.
+Supports **Fedora / RHEL / openSUSE** (`dracut` + automatic Limine ESP sync), **Arch** (`mkinitcpio` / `dracut`), and **Debian / Ubuntu** (`initramfs-tools`).
+Wallpaper sync auto-detects `noctalia`, `awww`, `swww`, `hyprpaper`, `swaybg`, and `gsettings`.
 
-### Options
+### Flags
 
 ```sh
-# Custom wallpaper resolution or Plymouth cell scale
 ./scripts/build.py --wall-size 2560x1440 --cell-w 20 --cell-h 40
-sudo ./install.sh --skip-build
-
-# Install only the user wallpaper sync (no root required)
-./install.sh --user-only
-
-# Install only the Plymouth theme + initramfs hook
-sudo ./install.sh --system-only
+sudo ./install.sh --skip-build     # use pre-built assets
+sudo ./install.sh --system-only    # Plymouth + initramfs only
+./install.sh --user-only           # wallpaper sync only
 ```
 
-## Distro Support
+## Customize
 
-| Distro / Initramfs | What `install.sh` Does |
-|---|---|
-| **Fedora / RHEL / openSUSE (`dracut`)** | Installs `plymouth-plugin-script`, adds `51n1r4-variant` dracut module, runs `plymouth-set-default-theme -R n1r4`, and syncs Limine ESP if `/etc/kernel/install.d/99-limine-sync.install` exists |
-| **Arch Linux (`mkinitcpio` / `dracut`)** | Installs `plymouth` if missing; for `mkinitcpio`, installs `n1r4-variant` hooks under `/etc/initcpio/` and rebuilds via `mkinitcpio -P` (add `n1r4-variant` after `plymouth` in `HOOKS`) |
-| **Debian / Ubuntu (`initramfs-tools`)** | Installs Plymouth theme and rebuilds via `update-initramfs -u` |
+Add, edit, or remove `.txt` wordmarks in `variants/` and re-run `sudo ./install.sh`. Variant count is detected automatically.
 
-## Customizing Variants
+## Architecture
 
-Drop or edit `.txt` block-art files in `variants/` (each glyph separated by at least one blank column) and re-run:
-
-```sh
-sudo ./install.sh
-```
-
-The variant count is detected automatically everywhere.
+- **Sprite composition:** Splits each wordmark into per-letter 8-bit indexed PNGs (`~17 KiB` total in initramfs; only the selected variant's `~5.5 KiB` is decoded at boot).
+- **Zero build dependencies:** `scripts/build.py` uses only the Python 3 standard library.
+- **Full Plymouth support:** Includes Catppuccin Mocha LUKS password prompt, offline-update progress bar, and instant shutdown/reboot rendering.
 
 ## Uninstall
 
 ```sh
-sudo ./uninstall.sh              # defaults fallback theme to 'bgrt' (or pass a theme name)
-sudo ./uninstall.sh noctalia     # example: restore 'noctalia'
-```
-
-## Layout
-
-```text
-variants/       ASCII block wordmarks (01.txt .. NN.txt)
-scripts/        Zero-dep PNG/script builder, boot_id picker, wallpaper sync
-systemd/        Boot/shutdown Plymouth unit + user login wallpaper sync unit
-initramfs/      dracut and mkinitcpio hooks
-install.sh      Build + install (system + user)
-uninstall.sh    Full rollback
+sudo ./uninstall.sh [fallback-theme]   # defaults to 'bgrt' (e.g. sudo ./uninstall.sh noctalia)
 ```
 
 ## License

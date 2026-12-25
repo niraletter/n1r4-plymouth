@@ -2,7 +2,7 @@
 # Sync desktop wallpaper to match the exact N1R4 Plymouth variant for this boot.
 set -euo pipefail
 
-WALL_DIR="${N1R4_WALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/n1r4-boot/wallpapers}"
+WALL_DIR="${N1R4_WALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/n1r4-plymouth/wallpapers}"
 COUNT_FILE="$WALL_DIR/variant.count"
 
 if [[ -r "$COUNT_FILE" ]]; then

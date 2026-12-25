@@ -45,6 +45,6 @@ if [[ -S "/run/user/$uid/bus" ]]; then
     systemctl --user disable n1r4-wallpaper-sync.service 2>/dev/null || true
 fi
 rm -f "$TARGET_HOME/.config/systemd/user/n1r4-wallpaper-sync.service" "$TARGET_HOME/.local/bin/n1r4-sync-wallpaper"
-rm -rf "$TARGET_HOME/.local/share/n1r4-boot"
+rm -rf "$TARGET_HOME/.local/share/n1r4-plymouth"
 
 echo "Done. Restored Plymouth theme to '$FALLBACK_THEME'."

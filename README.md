@@ -17,8 +17,8 @@ Each cold boot selects one variant from `/proc/sys/kernel/random/boot_id` (`0x<f
 ## Install
 
 ```sh
-git clone https://github.com/niraletter/n1r4-boot.git
-cd n1r4-boot
+git clone https://github.com/niraletter/n1r4-plymouth.git
+cd n1r4-plymouth
 sudo ./install.sh
 ```
 
@@ -52,4 +52,4 @@ sudo ./uninstall.sh [fallback-theme]   # defaults to 'bgrt' (e.g. sudo ./uninsta
 
 ## License
 
-[MIT](LICENSE)
+Distributed under the [MIT License](LICENSE). See `LICENSE` for details.

@@ -658,7 +658,7 @@ def parse_size(raw: str) -> tuple[int, int]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build n1r4-boot Plymouth theme and wallpapers.")
+    ap = argparse.ArgumentParser(description="Build n1r4-plymouth theme and wallpapers.")
     ap.add_argument("--cell-w", type=int, default=22, help="Plymouth cell width in px (default: 22)")
     ap.add_argument("--cell-h", type=int, default=44, help="Plymouth cell height in px, even (default: 44)")
     ap.add_argument("--wall-size", type=parse_size, default=(1920, 1200), help="Wallpaper WxH (default: 1920x1200)")

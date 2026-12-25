@@ -123,7 +123,7 @@ install_system() {
 install_user() {
   echo "==> Installing user wallpaper sync for $TARGET_USER..."
   local bin_dir="$TARGET_HOME/.local/bin"
-  local data_dir="$TARGET_HOME/.local/share/n1r4-boot/wallpapers"
+  local data_dir="$TARGET_HOME/.local/share/n1r4-plymouth/wallpapers"
   local unit_dir="$TARGET_HOME/.config/systemd/user"
 
   run_as_user mkdir -p "$bin_dir" "$data_dir" "$unit_dir"

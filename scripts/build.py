@@ -154,6 +154,11 @@ def render_glyph_png(
 def render_common_sprites(out_dir: str, cell_w: int, word_h: int) -> dict[str, int]:
     sizes: dict[str, int] = {}
 
+    # 1x1 #1E1E2E background tile (scaled full-screen at z=0 so no dirty-rect boxes ever appear)
+    sizes["bg.png"] = write_rgba_png(
+        os.path.join(out_dir, "bg.png"), 1, 1, [bytes([*C_BASE, 255])]
+    )
+
     cw = max(10, cell_w - 2)
     cur_row = bytes([*C_ROSEWATER, 255]) * cw
     sizes["cursor.png"] = write_rgba_png(os.path.join(out_dir, "cursor.png"), cw, word_h, [cur_row] * word_h)
@@ -256,11 +261,16 @@ def generate_plymouth_script(meta: list[dict], cell_w: int, word_h: int) -> str:
         "# NOTE: All shared state uses explicit `global.` scope so Plymouth's script VM never",
         "# garbage-collects sprites created inside functions.",
         "",
-        "Window.SetBackgroundTopColor(0.0, 0.0, 0.0);",
-        "Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);",
+        "# Catppuccin Mocha Base (#1E1E2E) — both window bg and full-screen sprite at z=0",
+        "Window.SetBackgroundTopColor(0.117647, 0.117647, 0.180392);",
+        "Window.SetBackgroundBottomColor(0.117647, 0.117647, 0.180392);",
         "",
         "global.screen_w = Window.GetWidth();",
         "global.screen_h = Window.GetHeight();",
+        "global.bg_img = Image(\"bg.png\").Scale(global.screen_w, global.screen_h);",
+        "global.bg_spr = Sprite(global.bg_img);",
+        "global.bg_spr.SetPosition(0, 0, 0);",
+        "global.bg_spr.SetOpacity(1);",
         f"global.variant_count = {n_variants};",
         f"global.glyph_stride = {max_glyphs};",
         f"global.word_h = {word_h};",

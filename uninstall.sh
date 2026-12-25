@@ -14,8 +14,9 @@ fi
 echo "==> Removing system Plymouth theme and hooks..."
 systemctl disable plymouth-n1r4-variant.service 2>/dev/null || true
 rm -f /etc/systemd/system/plymouth-n1r4-variant.service /usr/libexec/n1r4-pick-variant
-rm -rf /usr/lib/dracut/modules.d/51n1r4-variant
-rm -f /etc/initcpio/install/n1r4-variant /etc/initcpio/hooks/n1r4-variant
+rm -rf /usr/lib/dracut/modules.d/51n1r4-variant /usr/lib/dracut/modules.d/51n1r4-plymouth
+rm -f /etc/initcpio/install/n1r4-variant /etc/initcpio/hooks/n1r4-variant \
+      /etc/initcpio/install/n1r4-plymouth /etc/initcpio/hooks/n1r4-plymouth
 systemctl daemon-reload
 
 if command -v dracut >/dev/null 2>&1 && command -v plymouth-set-default-theme >/dev/null 2>&1; then

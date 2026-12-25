@@ -77,21 +77,22 @@ install_system() {
 
   # Install initramfs hook + activate theme
   if command -v dracut >/dev/null 2>&1 && [[ -d /usr/lib/dracut/modules.d ]]; then
-    echo "==> Installing dracut module (51n1r4-variant)..."
-    local dmod="/usr/lib/dracut/modules.d/51n1r4-variant"
-    rm -rf "$dmod"
+    echo "==> Installing dracut module (n1r4-plymouth)..."
+    local dmod="/usr/lib/dracut/modules.d/51n1r4-plymouth"
+    rm -rf /usr/lib/dracut/modules.d/51n1r4-variant "$dmod"
     mkdir -p "$dmod"
     install -Dm755 "$ROOT_DIR/initramfs/dracut/module-setup.sh" "$dmod/module-setup.sh"
     install -Dm755 "$ROOT_DIR/scripts/n1r4-pick-variant" "$dmod/n1r4-pick-variant"
     install -Dm644 "$ROOT_DIR/systemd/plymouth-n1r4-variant.service" "$dmod/plymouth-n1r4-variant.service"
     plymouth-set-default-theme -R n1r4
   elif command -v mkinitcpio >/dev/null 2>&1; then
-    echo "==> Installing mkinitcpio hook (n1r4-variant)..."
-    install -Dm644 "$ROOT_DIR/initramfs/mkinitcpio/install-hook" /etc/initcpio/install/n1r4-variant
-    install -Dm644 "$ROOT_DIR/initramfs/mkinitcpio/runtime-hook" /etc/initcpio/hooks/n1r4-variant
+    echo "==> Installing mkinitcpio hook (n1r4-plymouth)..."
+    rm -f /etc/initcpio/install/n1r4-variant /etc/initcpio/hooks/n1r4-variant
+    install -Dm644 "$ROOT_DIR/initramfs/mkinitcpio/install-hook" /etc/initcpio/install/n1r4-plymouth
+    install -Dm644 "$ROOT_DIR/initramfs/mkinitcpio/runtime-hook" /etc/initcpio/hooks/n1r4-plymouth
     plymouth-set-default-theme n1r4
-    if ! grep -qE '^\s*HOOKS=.*n1r4-variant' /etc/mkinitcpio.conf /etc/mkinitcpio.conf.d/*.conf 2>/dev/null; then
-      echo "NOTE: Add 'n1r4-variant' right after 'plymouth' in /etc/mkinitcpio.conf HOOKS, then run: sudo mkinitcpio -P"
+    if ! grep -qE '^\s*HOOKS=.*n1r4-plymouth' /etc/mkinitcpio.conf /etc/mkinitcpio.conf.d/*.conf 2>/dev/null; then
+      echo "NOTE: Add 'n1r4-plymouth' right after 'plymouth' in /etc/mkinitcpio.conf HOOKS, then run: sudo mkinitcpio -P"
     else
       mkinitcpio -P
     fi

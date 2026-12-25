@@ -30,6 +30,7 @@ elif command -v update-initramfs >/dev/null 2>&1; then
 fi
 
 rm -rf "$THEME_DEST"
+sed -i '/^UseSimpledrmNoLuks=0$/d' /etc/plymouth/plymouthd.conf 2>/dev/null || true
 
 if [[ -x /etc/kernel/install.d/99-limine-sync.install ]]; then
   /etc/kernel/install.d/99-limine-sync.install add "$(uname -r)"

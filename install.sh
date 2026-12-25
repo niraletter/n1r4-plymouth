@@ -69,6 +69,16 @@ install_system() {
   cp -a "$BUILD_PLYMOUTH/." "$THEME_DEST/"
   chmod 644 "$THEME_DEST"/*
 
+  # Wait for native KMS driver instead of flickering simpledrm -> GPU mid-animation
+  mkdir -p /etc/plymouth
+  touch /etc/plymouth/plymouthd.conf
+  grep -q '^\[Daemon\]' /etc/plymouth/plymouthd.conf || printf '[Daemon]\n' >> /etc/plymouth/plymouthd.conf
+  if grep -q '^UseSimpledrmNoLuks=' /etc/plymouth/plymouthd.conf; then
+    sed -i 's/^UseSimpledrmNoLuks=.*/UseSimpledrmNoLuks=0/' /etc/plymouth/plymouthd.conf
+  else
+    sed -i '/^\[Daemon\]/a UseSimpledrmNoLuks=0' /etc/plymouth/plymouthd.conf
+  fi
+
   echo "==> Installing boot_id variant picker..."
   install -Dm755 "$ROOT_DIR/scripts/n1r4-pick-variant" /usr/libexec/n1r4-pick-variant
   install -Dm644 "$ROOT_DIR/systemd/plymouth-n1r4-variant.service" /etc/systemd/system/plymouth-n1r4-variant.service

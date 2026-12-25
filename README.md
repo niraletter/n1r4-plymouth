@@ -40,9 +40,10 @@ Add, edit, or remove `.txt` wordmarks in `variants/` and re-run `sudo ./install.
 
 ## Architecture
 
-- **Sprite composition:** Splits each wordmark into per-letter 8-bit indexed PNGs (`~17 KiB` total in initramfs; only the selected variant's `~5.5 KiB` is decoded at boot).
+- **Sprite composition:** Splits each wordmark into per-letter RGBA PNGs (`~16 KiB` total in initramfs; only the selected variant is decoded at boot).
 - **Zero build dependencies:** `scripts/build.py` uses only the Python 3 standard library.
-- **Full Plymouth support:** Includes Catppuccin Mocha LUKS password prompt, offline-update progress bar, and instant shutdown/reboot rendering.
+- **Seamless handoff:** Uses `plymouth quit --retain-splash` so the final frame stays on screen until your compositor takes over. On **Niri**, set `layout { background-color "#1e1e2e" }` and `overview { backdrop-color "#1e1e2e" }` in `~/.config/niri/config.kdl` to prevent Niri's default gray startup frame.
+- **Full Plymouth support:** Catppuccin Mocha LUKS password prompt, offline-update progress bar, and cursor-free shutdown/reboot.
 
 ## Uninstall
 

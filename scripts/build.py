@@ -300,6 +300,8 @@ global.initialized = 0;
 global.variant = 0;
 global.glyph_n = 0;
 global.word_w = 0;
+global.eff_scale = 1.0;
+global.eff_h = 0;
 global.base_x = 0;
 global.base_y = 0;
 global.cursor_img = NULL;
@@ -321,7 +323,7 @@ fun place_cursor_after(count) {
     } else {
         local.last = count - 1;
         local.slot = global.variant * global.glyph_stride + local.last;
-        global.cursor_spr.SetX(global.base_x + global.v_gx[local.slot] + global.v_gw[local.slot] + global.cursor_gap);
+        global.cursor_spr.SetX(global.base_x + Math.Int((global.v_gx[local.slot] + global.v_gw[local.slot] + global.cursor_gap) * global.eff_scale));
     }
 }
 
@@ -335,26 +337,49 @@ fun init_variant(v) {
     global.initialized = 1;
 
     global.word_w = global.v_word_w[v];
+    # Match exact desktop wallpaper proportion (~35.8% screen width) regardless of 1x/2x HiDPI
+    local.target_w = global.screen_w * (global.v_word_w[v] / 1440.0);
+    local.scale = local.target_w / global.word_w;
+    local.need_scale = (local.scale < 0.96 || local.scale > 1.04);
+
+    if (local.need_scale) {
+        global.word_w = Math.Int(global.word_w * local.scale);
+        local.eff_h = Math.Int(global.word_h * local.scale);
+        global.eff_scale = local.scale;
+    } else {
+        local.eff_h = global.word_h;
+        global.eff_scale = 1.0;
+    }
+
+    global.eff_h = local.eff_h;
     global.base_x = Math.Int((global.screen_w - global.word_w) / 2);
-    global.base_y = Math.Int((global.screen_h - global.word_h) / 2);
+    global.base_y = Math.Int((global.screen_h - local.eff_h) / 2);
 
     # Lazy-load ONLY the chosen variant's sprites
     for (local.i = 0; local.i < global.glyph_n; local.i++) {
-        local.gx = global.base_x + global.v_gx[v * global.glyph_stride + local.i];
+        local.slot = v * global.glyph_stride + local.i;
+        local.gx = global.base_x + Math.Int(global.v_gx[local.slot] * global.eff_scale);
+        local.gw = Math.Int(global.v_gw[local.slot] * global.eff_scale);
 
-        global.glyph_img[local.i] = Image("v" + v + "_g" + local.i + ".png");
+        local.g_raw = Image("v" + v + "_g" + local.i + ".png");
+        if (local.need_scale) global.glyph_img[local.i] = local.g_raw.Scale(local.gw, local.eff_h);
+        else global.glyph_img[local.i] = local.g_raw;
         global.glyph_spr[local.i] = Sprite(global.glyph_img[local.i]);
         global.glyph_spr[local.i].SetPosition(local.gx, global.base_y, 10);
 
         if (global.is_boot) {
             global.glyph_spr[local.i].SetOpacity(0);
 
-            global.flash_img[local.i] = Image("v" + v + "_f" + local.i + ".png");
+            local.f_raw = Image("v" + v + "_f" + local.i + ".png");
+            if (local.need_scale) global.flash_img[local.i] = local.f_raw.Scale(local.gw, local.eff_h);
+            else global.flash_img[local.i] = local.f_raw;
             global.flash_spr[local.i] = Sprite(global.flash_img[local.i]);
             global.flash_spr[local.i].SetPosition(local.gx, global.base_y, 15);
             global.flash_spr[local.i].SetOpacity(0);
 
-            global.typo_img[local.i] = Image("v" + v + "_t" + local.i + ".png");
+            local.t_raw = Image("v" + v + "_t" + local.i + ".png");
+            if (local.need_scale) global.typo_img[local.i] = local.t_raw.Scale(local.gw, local.eff_h);
+            else global.typo_img[local.i] = local.t_raw;
             global.typo_spr[local.i] = Sprite(global.typo_img[local.i]);
             global.typo_spr[local.i].SetPosition(local.gx, global.base_y, 16);
             global.typo_spr[local.i].SetOpacity(0);
@@ -367,7 +392,10 @@ fun init_variant(v) {
     }
 
     if (global.is_boot) {
-        global.cursor_img = Image("cursor.png");
+        local.c_raw = Image("cursor.png");
+        local.cw = Math.Int(local.c_raw.GetWidth() * global.eff_scale);
+        if (local.need_scale) global.cursor_img = local.c_raw.Scale(local.cw, local.eff_h);
+        else global.cursor_img = local.c_raw;
         global.cursor_spr = Sprite(global.cursor_img);
         global.cursor_spr.SetPosition(global.base_x, global.base_y, 20);
         global.cursor_spr.SetOpacity(1);
@@ -523,7 +551,7 @@ fun display_password_callback(prompt, bullets) {
         local.entry_img = Image("entry.png");
         global.entry_spr = Sprite(local.entry_img);
         global.entry_x = Math.Int((global.screen_w - local.entry_img.GetWidth()) / 2);
-        global.entry_y = global.base_y + global.word_h + 64;
+        global.entry_y = global.base_y + global.eff_h + 64;
         global.entry_spr.SetPosition(global.entry_x, global.entry_y, 30);
         global.bullet_img = Image("bullet.png");
     }
@@ -575,7 +603,7 @@ fun progress_callback(duration, progress) {
         local.bg_img = Image("bar_bg.png");
         global.bar_fg_full = Image("bar_fg.png");
         local.bar_x = Math.Int((global.screen_w - local.bg_img.GetWidth()) / 2);
-        local.bar_y = global.base_y + global.word_h + 52;
+        local.bar_y = global.base_y + global.eff_h + 52;
         global.bar_bg_spr = Sprite(local.bg_img);
         global.bar_bg_spr.SetPosition(local.bar_x, local.bar_y, 25);
         global.bar_fg_spr = Sprite();
@@ -606,7 +634,7 @@ fun message_callback(text) {
     local.m_img = Image.Text(text, 0.6510, 0.6784, 0.7843, 1.0, "Sans 10");
     if (!global.msg_spr) global.msg_spr = Sprite();
     global.msg_spr.SetImage(local.m_img);
-    global.msg_spr.SetPosition(Math.Int((global.screen_w - local.m_img.GetWidth()) / 2), global.base_y + global.word_h + 120, 25);
+    global.msg_spr.SetPosition(Math.Int((global.screen_w - local.m_img.GetWidth()) / 2), global.base_y + global.eff_h + 120, 25);
     global.msg_spr.SetOpacity(1);
 }
 
@@ -631,10 +659,10 @@ def parse_size(raw: str) -> tuple[int, int]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build n1r4-plymouth theme and wallpapers.")
-    ap.add_argument("--cell-w", type=int, default=22, help="Plymouth cell width in px (default: 22)")
-    ap.add_argument("--cell-h", type=int, default=44, help="Plymouth cell height in px, even (default: 44)")
+    ap.add_argument("--cell-w", type=int, default=12, help="Plymouth cell width in px for 1440-wide logical canvas (default: 12)")
+    ap.add_argument("--cell-h", type=int, default=24, help="Plymouth cell height in px, even (default: 24)")
     ap.add_argument("--wall-size", type=parse_size, default=(1920, 1200), help="Wallpaper WxH (default: 1920x1200)")
-    ap.add_argument("--wall-cell-w", type=int, default=0, help="Wallpaper cell width (0 = auto ~33%% width)")
+    ap.add_argument("--wall-cell-w", type=int, default=0, help="Wallpaper cell width (0 = exact match to Plymouth proportion)")
     args = ap.parse_args()
 
     if args.cell_h % 2 != 0:
@@ -687,7 +715,7 @@ def main() -> int:
         total_ply_bytes += v_bytes
         meta.append({"file": vfile, "word_w": word_w, "glyphs": glyph_meta})
 
-        w_cw = args.wall_cell_w or max(6, round((wall_w * 0.335) / cols))
+        w_cw = args.wall_cell_w or max(6, round(args.cell_w * (wall_w / 1440.0)))
         w_ch = w_cw * 2
         ww, wh, wbytes = render_wallpaper_rgba(
             padded, cols, rows, os.path.join(wall_dir, f"n1r4-v{vi + 1}.png"), wall_w, wall_h, w_cw, w_ch

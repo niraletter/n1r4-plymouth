@@ -24,34 +24,25 @@ target="$WALL_DIR/n1r4-v${idx}.png"
 # 1. Noctalia: update state file BEFORE noctalia spawns -> instant frame-0 load, zero transition
 NOCTALIA_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/noctalia/settings.toml"
 if [[ -f "$NOCTALIA_STATE" ]]; then
-  python3 - "$NOCTALIA_STATE" "$target" <<'PY'
-import os, re, sys, tempfile
-
-state_path, target = sys.argv[1], sys.argv[2]
-with open(state_path, "r", encoding="utf-8") as f:
-    lines = f.read().splitlines(keepends=True)
-
-in_wall = False
-changed = False
-out = []
-for ln in lines:
-    stripped = ln.strip()
-    if stripped.startswith("[") and stripped.endswith("]"):
-        in_wall = stripped.startswith("[wallpaper.")
-    elif in_wall and re.match(r'^path\s*=\s*"', stripped):
-        new_ln = re.sub(r'^(\s*path\s*=\s*)"[^"]*"', lambda m: f'{m.group(1)}"{target}"', ln)
-        if new_ln != ln:
-            changed = True
-            ln = new_ln
-    out.append(ln)
-
-if changed:
-    d = os.path.dirname(state_path)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.writelines(out)
-    os.replace(tmp, state_path)
-PY
+  tmp="$(mktemp "${NOCTALIA_STATE}.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  awk -v tgt="$target" '
+    /^[[:space:]]*\[.*\][[:space:]]*$/ {
+      in_wall = ($0 ~ /^[[:space:]]*\[wallpaper\./)
+      print
+      next
+    }
+    in_wall && /^[[:space:]]*path[[:space:]]*=[[:space:]]*"/ {
+      sub(/"[^"]*"/, "\"" tgt "\"")
+    }
+    { print }
+  ' "$NOCTALIA_STATE" > "$tmp"
+  if ! cmp -s "$tmp" "$NOCTALIA_STATE"; then
+    mv -f "$tmp" "$NOCTALIA_STATE"
+  else
+    rm -f "$tmp"
+  fi
+  trap - EXIT
   # If noctalia is not running yet (pre-login fast path), we're done — zero transition!
   if ! pgrep -x noctalia >/dev/null 2>&1; then
     exit 0

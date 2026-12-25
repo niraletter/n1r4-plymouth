@@ -3,6 +3,7 @@
 Build Plymouth typewriter sprites + matching wallpapers for all variants in variants/.
 
 Pure Python 3 standard library (no Pillow or external optimizers required).
+All PNGs use standard 8-bit/color RGBA (color type 6) for universal libpng/DRM compatibility.
 """
 
 import argparse
@@ -46,24 +47,14 @@ def png_chunk(ctype: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
 
 
-def write_indexed_png(
-    path: str,
-    width: int,
-    height: int,
-    rows_idx: list[bytes],
-    palette: list[tuple[int, int, int, int]],
-) -> int:
-    """Write an 8-bit indexed PNG (color type 3) with PLTE + tRNS chunks."""
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 3, 0, 0, 0)
-    plte = b"".join(struct.pack("BBB", r, g, b) for r, g, b, _ in palette)
-    alphas = [a for _, _, _, a in palette]
-    while alphas and alphas[-1] == 255:
-        alphas.pop()
-
+def write_rgba_png(path: str, width: int, height: int, rows_rgba: list[bytes]) -> int:
+    """Write a standard 8-bit/color RGBA PNG (color type 6) using Up-filter compression."""
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    stride = width * 4
     raw = bytearray()
-    prev = bytes(width)
-    zero_row = b"\x00" * width
-    for row in rows_idx:
+    prev = bytes(stride)
+    zero_row = b"\x00" * stride
+    for row in rows_rgba:
         if row == prev:
             raw.append(2)  # Up filter -> all zeros on identical scanlines
             raw.extend(zero_row)
@@ -72,17 +63,12 @@ def write_indexed_png(
             raw.extend(row)
         prev = row
 
-    parts = [
-        b"\x89PNG\r\n\x1a\n",
-        png_chunk(b"IHDR", ihdr),
-        png_chunk(b"PLTE", plte),
-    ]
-    if alphas:
-        parts.append(png_chunk(b"tRNS", bytes(alphas)))
-    parts.append(png_chunk(b"IDAT", zlib.compress(bytes(raw), level=9)))
-    parts.append(png_chunk(b"IEND", b""))
-
-    blob = b"".join(parts)
+    blob = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", ihdr)
+        + png_chunk(b"IDAT", zlib.compress(bytes(raw), level=9))
+        + png_chunk(b"IEND", b"")
+    )
     with open(path, "wb") as f:
         f.write(blob)
     return len(blob)
@@ -133,119 +119,82 @@ def render_glyph_png(
     half_h = cell_h // 2
     px_w = cols * cell_w
     px_h = rows * cell_h
+    stride = px_w * 4
 
-    palette: list[tuple[int, int, int, int]] = [(0, 0, 0, 0)]
-    col_to_idx: list[int] = []
-    if solid_color is not None:
-        palette.append((*solid_color, 255))
-        col_to_idx = [1] * cols
-    else:
-        seen: dict[tuple[int, int, int], int] = {}
-        for local_c in range(cols):
-            rgb = mocha_gradient((c0 + local_c) / max(1, total_cols - 1))
-            if rgb not in seen:
-                seen[rgb] = len(palette)
-                palette.append((*rgb, 255))
-            col_to_idx.append(seen[rgb])
+    col_px: list[bytes] = []
+    for local_c in range(cols):
+        rgb = solid_color if solid_color is not None else mocha_gradient((c0 + local_c) / max(1, total_cols - 1))
+        col_px.append(bytes([rgb[0], rgb[1], rgb[2], 255]) * cell_w)
 
     scanlines: list[bytes] = []
     for r in range(rows):
-        top_row = bytearray(px_w)
-        bot_row = bytearray(px_w)
+        top_row = bytearray(stride)
+        bot_row = bytearray(stride)
         for local_c in range(cols):
             src_c = (cols - 1 - local_c) if flip_x else local_c
             ch = padded[r][c0 + src_c]
             if ch == " ":
                 continue
-            fill = bytes([col_to_idx[local_c]]) * cell_w
-            x0 = local_c * cell_w
-            x1 = x0 + cell_w
+            x0 = local_c * cell_w * 4
+            x1 = x0 + cell_w * 4
             if ch == "▀":
-                top_row[x0:x1] = fill
+                top_row[x0:x1] = col_px[local_c]
             elif ch == "▄":
-                bot_row[x0:x1] = fill
+                bot_row[x0:x1] = col_px[local_c]
             else:
-                top_row[x0:x1] = fill
-                bot_row[x0:x1] = fill
+                top_row[x0:x1] = col_px[local_c]
+                bot_row[x0:x1] = col_px[local_c]
         tb, bb = bytes(top_row), bytes(bot_row)
         scanlines.extend([tb] * half_h)
         scanlines.extend([bb] * half_h)
 
-    return px_w, px_h, write_indexed_png(path, px_w, px_h, scanlines, palette)
+    return px_w, px_h, write_rgba_png(path, px_w, px_h, scanlines)
 
 
 def render_common_sprites(out_dir: str, cell_w: int, word_h: int) -> dict[str, int]:
     sizes: dict[str, int] = {}
 
     cw = max(10, cell_w - 2)
-    sizes["cursor.png"] = write_indexed_png(
-        os.path.join(out_dir, "cursor.png"),
-        cw,
-        word_h,
-        [bytes([1]) * cw] * word_h,
-        [(0, 0, 0, 0), (*C_ROSEWATER, 255)],
-    )
+    cur_row = bytes([*C_ROSEWATER, 255]) * cw
+    sizes["cursor.png"] = write_rgba_png(os.path.join(out_dir, "cursor.png"), cw, word_h, [cur_row] * word_h)
 
     ew, eh = 320, 40
+    px_trans = b"\x00\x00\x00\x00"
+    px_surf = bytes([*C_SURFACE0, 255])
+    px_mauve = bytes([*C_MAUVE, 255])
     erows: list[bytes] = []
     for y in range(eh):
-        buf = bytearray(ew)
+        buf = bytearray()
         for x in range(ew):
             if (x in (0, ew - 1) and y in (0, 1, eh - 2, eh - 1)) or (
                 x in (1, ew - 2) and y in (0, eh - 1)
             ):
-                buf[x] = 0
+                buf.extend(px_trans)
             elif x < 2 or x >= ew - 2 or y < 2 or y >= eh - 2:
-                buf[x] = 2
+                buf.extend(px_mauve)
             else:
-                buf[x] = 1
+                buf.extend(px_surf)
         erows.append(bytes(buf))
-    sizes["entry.png"] = write_indexed_png(
-        os.path.join(out_dir, "entry.png"),
-        ew,
-        eh,
-        erows,
-        [(0, 0, 0, 0), (*C_SURFACE0, 255), (*C_MAUVE, 255)],
-    )
+    sizes["entry.png"] = write_rgba_png(os.path.join(out_dir, "entry.png"), ew, eh, erows)
 
     bw = bh = 10
+    px_blue = bytes([*C_BLUE, 255])
     brows: list[bytes] = []
     for y in range(bh):
-        buf = bytearray(bw)
+        buf = bytearray()
         for x in range(bw):
-            if (x - 4.5) ** 2 + (y - 4.5) ** 2 <= 4.3**2:
-                buf[x] = 1
+            buf.extend(px_blue if (x - 4.5) ** 2 + (y - 4.5) ** 2 <= 4.3**2 else px_trans)
         brows.append(bytes(buf))
-    sizes["bullet.png"] = write_indexed_png(
-        os.path.join(out_dir, "bullet.png"),
-        bw,
-        bh,
-        brows,
-        [(0, 0, 0, 0), (*C_BLUE, 255)],
-    )
+    sizes["bullet.png"] = write_rgba_png(os.path.join(out_dir, "bullet.png"), bw, bh, brows)
 
     pw, ph = 320, 8
-    sizes["bar_bg.png"] = write_indexed_png(
-        os.path.join(out_dir, "bar_bg.png"),
-        pw,
-        ph,
-        [bytes([1]) * pw] * ph,
-        [(0, 0, 0, 0), (*C_SURFACE0, 255)],
-    )
+    sizes["bar_bg.png"] = write_rgba_png(os.path.join(out_dir, "bar_bg.png"), pw, ph, [px_surf * pw] * ph)
 
-    pal_pf: list[tuple[int, int, int, int]] = [(0, 0, 0, 0)]
-    seen: dict[tuple[int, int, int], int] = {}
-    pf_row = bytearray(pw)
+    pf_row = bytearray()
     for x in range(pw):
-        step = int((x / max(1, pw - 1)) * 31) / 31.0
-        rgb = mocha_gradient(step)
-        if rgb not in seen:
-            seen[rgb] = len(pal_pf)
-            pal_pf.append((*rgb, 255))
-        pf_row[x] = seen[rgb]
-    sizes["bar_fg.png"] = write_indexed_png(
-        os.path.join(out_dir, "bar_fg.png"), pw, ph, [bytes(pf_row)] * ph, pal_pf
-    )
+        rgb = mocha_gradient(x / max(1, pw - 1))
+        pf_row.extend(bytes([*rgb, 255]))
+    sizes["bar_fg.png"] = write_rgba_png(os.path.join(out_dir, "bar_fg.png"), pw, ph, [bytes(pf_row)] * ph)
     return sizes
 
 
@@ -267,16 +216,13 @@ def render_wallpaper_rgba(
     y0 = max(0, (wall_h - word_h) // 2)
 
     bg_px = bytes([C_BASE[0], C_BASE[1], C_BASE[2], 255])
-    bg_row = b"\x00" + bg_px * wall_w
+    bg_row = bg_px * wall_w
     col_px = [bytes([*mocha_gradient(c / max(1, cols - 1)), 255]) * cell_w for c in range(cols)]
 
-    raw = bytearray()
-    for _ in range(y0):
-        raw.extend(bg_row)
-
+    scanlines: list[bytes] = [bg_row] * y0
     for r in range(rows):
-        top_buf = bytearray(bg_px * wall_w)
-        bot_buf = bytearray(bg_px * wall_w)
+        top_buf = bytearray(bg_row)
+        bot_buf = bytearray(bg_row)
         for c in range(cols):
             ch = padded[r][c]
             if ch == " ":
@@ -292,27 +238,12 @@ def render_wallpaper_rgba(
             else:
                 top_buf[off:end] = col_px[c]
                 bot_buf[off:end] = col_px[c]
-        tb = b"\x00" + bytes(top_buf)
-        bb = b"\x00" + bytes(bot_buf)
-        for _ in range(half_h):
-            raw.extend(tb)
-        for _ in range(half_h):
-            raw.extend(bb)
+        tb, bb = bytes(top_buf), bytes(bot_buf)
+        scanlines.extend([tb] * half_h)
+        scanlines.extend([bb] * half_h)
 
-    for _ in range(max(0, wall_h - y0 - word_h)):
-        raw.extend(bg_row)
-
-    ihdr = struct.pack(">IIBBBBB", wall_w, wall_h, 8, 6, 0, 0, 0)
-    idat = zlib.compress(bytes(raw), level=6)
-    blob = (
-        b"\x89PNG\r\n\x1a\n"
-        + png_chunk(b"IHDR", ihdr)
-        + png_chunk(b"IDAT", idat)
-        + png_chunk(b"IEND", b"")
-    )
-    with open(dst_png, "wb") as f:
-        f.write(blob)
-    return word_w, word_h, len(blob)
+    scanlines.extend([bg_row] * max(0, wall_h - y0 - word_h))
+    return word_w, word_h, write_rgba_png(dst_png, wall_w, wall_h, scanlines)
 
 
 def generate_plymouth_script(meta: list[dict], cell_w: int, word_h: int) -> str:
@@ -320,28 +251,35 @@ def generate_plymouth_script(meta: list[dict], cell_w: int, word_h: int) -> str:
     max_glyphs = max(len(m["glyphs"]) for m in meta)
 
     lines = [
-        "# N1R4 Plymouth Theme — Catppuccin Mocha Typewriter (Sprite Composition)",
-        f"# Randomly selects 1 of {n_variants} variants per boot via boot_id and lazy-loads",
-        "# only the chosen variant's sprites.",
+        "# N1R4 Plymouth Theme — Catppuccin Mocha Typewriter",
+        f"# Picks 1 of {n_variants} variants per boot via boot_id and lazy-loads only its sprites.",
+        "# NOTE: All shared state uses explicit `global.` scope so Plymouth's script VM never",
+        "# garbage-collects sprites created inside functions.",
         "",
         "Window.SetBackgroundTopColor(0.117647, 0.117647, 0.180392);",
         "Window.SetBackgroundBottomColor(0.117647, 0.117647, 0.180392);",
         "",
-        "screen_w = Window.GetWidth();",
-        "screen_h = Window.GetHeight();",
-        f"variant_count = {n_variants};",
-        f"glyph_stride = {max_glyphs};",
+        "global.screen_w = Window.GetWidth();",
+        "global.screen_h = Window.GetHeight();",
+        f"global.variant_count = {n_variants};",
+        f"global.glyph_stride = {max_glyphs};",
+        f"global.word_h = {word_h};",
+        f"global.cursor_gap = {max(6, cell_w // 2)};",
         "",
         "# Flat 1D geometry tables (slot = variant * glyph_stride + glyph)",
+        "global.v_word_w[0] = 0;",
+        "global.v_glyph_n[0] = 0;",
+        "global.v_gx[0] = 0;",
+        "global.v_gw[0] = 0;",
     ]
 
     for vi, m in enumerate(meta):
-        lines.append(f"v_word_w[{vi}] = {m['word_w']};")
-        lines.append(f"v_glyph_n[{vi}] = {len(m['glyphs'])};")
+        lines.append(f"global.v_word_w[{vi}] = {m['word_w']};")
+        lines.append(f"global.v_glyph_n[{vi}] = {len(m['glyphs'])};")
         for gi, g in enumerate(m["glyphs"]):
             slot = vi * max_glyphs + gi
-            lines.append(f"v_gx[{slot}] = {g['x']};")
-            lines.append(f"v_gw[{slot}] = {g['w']};")
+            lines.append(f"global.v_gx[{slot}] = {g['x']};")
+            lines.append(f"global.v_gw[{slot}] = {g['w']};")
 
     status_branches = []
     for vi in range(n_variants):
@@ -349,98 +287,104 @@ def generate_plymouth_script(meta: list[dict], cell_w: int, word_h: int) -> str:
         status_branches.append(f'    {prefix} (status == "n1r4:{vi}") init_variant({vi});')
 
     lines.append("")
-    lines.append(f"word_h = {word_h};")
-    lines.append(f"cursor_gap = {max(6, cell_w // 2)};")
-    lines.append("")
     lines.append(
-        """initialized = 0;
-variant = 0;
-glyph_n = 0;
-word_w = 0;
-base_x = 0;
-base_y = 0;
-cursor_spr = NULL;
-mode = Plymouth.GetMode();
-instant_mode = (mode == "shutdown" || mode == "reboot" || mode == "updates" || mode == "system-upgrade" || mode == "firmware-upgrade");
-typo_slot = -1;
+        """global.glyph_img[0] = NULL;
+global.flash_img[0] = NULL;
+global.typo_img[0] = NULL;
+global.glyph_spr[0] = NULL;
+global.flash_spr[0] = NULL;
+global.typo_spr[0] = NULL;
+global.flash_age[0] = -1;
 
-wait_ticks = 0;
-tick = 0;
-state = -1;
-cur_idx = 0;
-step_timer = 0;
-typo_phase = 0;
+global.initialized = 0;
+global.variant = 0;
+global.glyph_n = 0;
+global.word_w = 0;
+global.base_x = 0;
+global.base_y = 0;
+global.cursor_img = NULL;
+global.cursor_spr = NULL;
+global.is_boot = (Plymouth.GetMode() == "boot");
+global.typo_slot = -1;
+
+global.wait_ticks = 0;
+global.tick = 0;
+global.state = -1;
+global.cur_idx = 0;
+global.step_timer = 0;
+global.typo_phase = 0;
 
 fun place_cursor_after(count) {
-    if (!cursor_spr) return;
+    if (!global.cursor_spr) return;
     if (count <= 0) {
-        cursor_spr.SetX(base_x);
+        global.cursor_spr.SetX(global.base_x);
     } else {
-        last = count - 1;
-        slot = variant * glyph_stride + last;
-        cursor_spr.SetX(base_x + v_gx[slot] + v_gw[slot] + cursor_gap);
+        local.last = count - 1;
+        local.slot = global.variant * global.glyph_stride + local.last;
+        global.cursor_spr.SetX(global.base_x + global.v_gx[local.slot] + global.v_gw[local.slot] + global.cursor_gap);
     }
 }
 
 fun init_variant(v) {
-    if (initialized) return;
+    if (global.initialized) return;
     if (v < 0) v = 0;
-    if (v >= variant_count) v = variant_count - 1;
-    variant = v;
-    glyph_n = v_glyph_n[variant];
-    initialized = 1;
+    if (v >= global.variant_count) v = global.variant_count - 1;
+    global.variant = v;
+    global.glyph_n = global.v_glyph_n[v];
+    global.is_boot = (Plymouth.GetMode() == "boot");
+    global.initialized = 1;
 
-    word_w = v_word_w[variant];
-    base_x = Math.Int((screen_w - word_w) / 2);
-    base_y = Math.Int((screen_h - word_h) / 2) - 12;
+    global.word_w = global.v_word_w[v];
+    global.base_x = Math.Int((global.screen_w - global.word_w) / 2);
+    global.base_y = Math.Int((global.screen_h - global.word_h) / 2);
 
-    for (i = 0; i < glyph_n; i++) {
-        glyph_img[i] = Image("v" + variant + "_g" + i + ".png");
-        flash_img[i] = Image("v" + variant + "_f" + i + ".png");
-        typo_img[i]  = Image("v" + variant + "_t" + i + ".png");
+    # Lazy-load ONLY the chosen variant's sprites
+    for (local.i = 0; local.i < global.glyph_n; local.i++) {
+        local.gx = global.base_x + global.v_gx[v * global.glyph_stride + local.i];
 
-        gx = base_x + v_gx[variant * glyph_stride + i];
+        global.glyph_img[local.i] = Image("v" + v + "_g" + local.i + ".png");
+        global.glyph_spr[local.i] = Sprite(global.glyph_img[local.i]);
+        global.glyph_spr[local.i].SetPosition(local.gx, global.base_y, 10);
 
-        glyph_spr[i] = Sprite(glyph_img[i]);
-        glyph_spr[i].SetPosition(gx, base_y, 10);
-        glyph_spr[i].SetOpacity(0);
+        if (global.is_boot) {
+            global.glyph_spr[local.i].SetOpacity(0);
 
-        flash_spr[i] = Sprite(flash_img[i]);
-        flash_spr[i].SetPosition(gx, base_y, 15);
-        flash_spr[i].SetOpacity(0);
+            global.flash_img[local.i] = Image("v" + v + "_f" + local.i + ".png");
+            global.flash_spr[local.i] = Sprite(global.flash_img[local.i]);
+            global.flash_spr[local.i].SetPosition(local.gx, global.base_y, 15);
+            global.flash_spr[local.i].SetOpacity(0);
 
-        typo_spr[i] = Sprite(typo_img[i]);
-        typo_spr[i].SetPosition(gx, base_y, 16);
-        typo_spr[i].SetOpacity(0);
-
-        flash_age[i] = -1;
-    }
-
-    cursor_img = Image("cursor.png");
-    cursor_spr = Sprite(cursor_img);
-    cursor_spr.SetPosition(base_x, base_y, 20);
-    cursor_spr.SetOpacity(1);
-
-    if (!instant_mode && glyph_n > 2 && Math.Random() < 0.35) {
-        typo_slot = 1 + Math.Int(Math.Random() * (glyph_n - 2));
-        if (typo_slot >= glyph_n - 1) typo_slot = glyph_n - 2;
-    }
-
-    if (instant_mode) {
-        for (i = 0; i < glyph_n; i++) {
-            glyph_spr[i].SetOpacity(1);
+            global.typo_img[local.i] = Image("v" + v + "_t" + local.i + ".png");
+            global.typo_spr[local.i] = Sprite(global.typo_img[local.i]);
+            global.typo_spr[local.i].SetPosition(local.gx, global.base_y, 16);
+            global.typo_spr[local.i].SetOpacity(0);
+        } else {
+            # Shutdown / reboot / updates: show clean static logo with NO cursor
+            global.glyph_spr[local.i].SetOpacity(1);
         }
-        place_cursor_after(glyph_n);
-        cursor_spr.SetOpacity(0);
-        state = 2;
+
+        global.flash_age[local.i] = -1;
+    }
+
+    if (global.is_boot) {
+        global.cursor_img = Image("cursor.png");
+        global.cursor_spr = Sprite(global.cursor_img);
+        global.cursor_spr.SetPosition(global.base_x, global.base_y, 20);
+        global.cursor_spr.SetOpacity(1);
+
+        if (global.glyph_n > 2 && Math.Random() < 0.30) {
+            global.typo_slot = 1 + Math.Int(Math.Random() * (global.glyph_n - 2));
+            if (global.typo_slot >= global.glyph_n - 1) global.typo_slot = global.glyph_n - 2;
+        }
+        global.state = 0;
+        global.tick = 0;
     } else {
-        state = 0;
-        tick = 0;
+        global.state = 2;
     }
 }
 
 fun status_callback(status) {
-    if (initialized) return;
+    if (global.initialized) return;
 """
         + "\n".join(status_branches)
         + """
@@ -449,83 +393,107 @@ fun status_callback(status) {
 Plymouth.SetUpdateStatusFunction(status_callback);
 
 fun refresh_callback() {
-    if (!initialized) {
-        wait_ticks++;
-        if (wait_ticks >= 15) {
-            init_variant(Math.Int(Math.Random() * variant_count));
+    if (!global.initialized) {
+        global.wait_ticks++;
+        # Fall back quickly (~0.16s) if boot_id hook did not send status yet
+        if (global.wait_ticks >= 8) {
+            init_variant(Math.Int(Math.Random() * global.variant_count));
         }
         return;
     }
 
-    tick++;
+    # Hide cursor immediately if Plymouth switched out of boot mode (reboot/poweroff)
+    if (Plymouth.GetMode() != "boot") {
+        if (global.cursor_spr) global.cursor_spr.SetOpacity(0);
+        for (local.i = 0; local.i < global.glyph_n; local.i++) {
+            global.glyph_spr[local.i].SetOpacity(1);
+            if (global.flash_spr[local.i]) global.flash_spr[local.i].SetOpacity(0);
+            if (global.typo_spr[local.i]) global.typo_spr[local.i].SetOpacity(0);
+        }
+        global.state = 2;
+        return;
+    }
 
-    for (i = 0; i < glyph_n; i++) {
-        if (flash_age[i] >= 0) {
-            flash_age[i]++;
-            if (flash_age[i] >= 12) {
-                flash_spr[i].SetOpacity(0);
-                flash_age[i] = -1;
+    global.tick++;
+
+    # Smooth quadratic phosphor flash decay (~0.20s)
+    for (local.i = 0; local.i < global.glyph_n; local.i++) {
+        if (global.flash_age[local.i] >= 0) {
+            global.flash_age[local.i]++;
+            if (global.flash_age[local.i] >= 10) {
+                global.flash_spr[local.i].SetOpacity(0);
+                global.flash_age[local.i] = -1;
             } else {
-                rem = 1.0 - (flash_age[i] / 12.0);
-                flash_spr[i].SetOpacity(rem * rem);
+                local.rem = 1.0 - (global.flash_age[local.i] / 10.0);
+                global.flash_spr[local.i].SetOpacity(local.rem * local.rem);
             }
         }
     }
 
-    if (state == 0) {
+    if (global.state == 0) {
+        # Brief initial cursor beat (~0.14s) so typing finishes fast on NVMe boots
         place_cursor_after(0);
-        if (tick % 20 < 12) cursor_spr.SetOpacity(1);
-        else cursor_spr.SetOpacity(0.15);
-
-        if (tick >= 14) {
-            state = 1;
-            step_timer = 0;
-            cursor_spr.SetOpacity(1);
+        if (global.tick >= 7) {
+            global.state = 1;
+            global.step_timer = 0;
         }
-    } else if (state == 1) {
-        step_timer++;
-        cursor_spr.SetOpacity(1);
+    } else if (global.state == 1) {
+        global.step_timer++;
+        if (global.cursor_spr) global.cursor_spr.SetOpacity(1);
 
-        if (typo_phase == 1) {
-            if (step_timer >= 8) {
-                typo_spr[cur_idx].SetOpacity(0);
-                place_cursor_after(cur_idx);
-                typo_phase = 2;
-                step_timer = 0;
+        if (global.typo_phase == 1) {
+            if (global.step_timer >= 6) {
+                global.typo_spr[global.cur_idx].SetOpacity(0);
+                place_cursor_after(global.cur_idx);
+                global.typo_phase = 2;
+                global.step_timer = 0;
             }
-        } else if (typo_phase == 2) {
-            if (step_timer >= 6) {
-                glyph_spr[cur_idx].SetOpacity(1);
-                flash_spr[cur_idx].SetOpacity(1);
-                flash_age[cur_idx] = 0;
-                cur_idx++;
-                place_cursor_after(cur_idx);
-                typo_phase = 0;
-                step_timer = 0;
-                if (cur_idx >= glyph_n) state = 2;
+        } else if (global.typo_phase == 2) {
+            if (global.step_timer >= 4) {
+                global.glyph_spr[global.cur_idx].SetOpacity(1);
+                global.flash_spr[global.cur_idx].SetOpacity(1);
+                global.flash_age[global.cur_idx] = 0;
+                global.cur_idx++;
+                place_cursor_after(global.cur_idx);
+                global.typo_phase = 0;
+                global.step_timer = 0;
+                if (global.cur_idx >= global.glyph_n) {
+                    global.state = 2;
+                    global.step_timer = 0;
+                }
             }
         } else {
-            if (step_timer >= 10) {
-                if (cur_idx == typo_slot) {
-                    typo_spr[cur_idx].SetOpacity(1);
-                    place_cursor_after(cur_idx + 1);
-                    typo_phase = 1;
-                    step_timer = 0;
+            # Crisp ~0.14s per character
+            if (global.step_timer >= 7) {
+                if (global.cur_idx == global.typo_slot) {
+                    global.typo_spr[global.cur_idx].SetOpacity(1);
+                    place_cursor_after(global.cur_idx + 1);
+                    global.typo_phase = 1;
+                    global.step_timer = 0;
                 } else {
-                    glyph_spr[cur_idx].SetOpacity(1);
-                    flash_spr[cur_idx].SetOpacity(1);
-                    flash_age[cur_idx] = 0;
-                    cur_idx++;
-                    place_cursor_after(cur_idx);
-                    step_timer = 0;
-                    if (cur_idx >= glyph_n) state = 2;
+                    global.glyph_spr[global.cur_idx].SetOpacity(1);
+                    global.flash_spr[global.cur_idx].SetOpacity(1);
+                    global.flash_age[global.cur_idx] = 0;
+                    global.cur_idx++;
+                    place_cursor_after(global.cur_idx);
+                    global.step_timer = 0;
+                    if (global.cur_idx >= global.glyph_n) {
+                        global.state = 2;
+                        global.step_timer = 0;
+                    }
                 }
             }
         }
     } else {
-        if (!instant_mode) {
-            if (tick % 40 < 24) cursor_spr.SetOpacity(1);
-            else cursor_spr.SetOpacity(0);
+        # Finished typing: blink cursor briefly, then settle to clean static logo for seamless wallpaper handoff
+        global.step_timer++;
+        if (global.cursor_spr) {
+            if (global.step_timer < 40) {
+                if (global.step_timer % 20 < 11) global.cursor_spr.SetOpacity(1);
+                else global.cursor_spr.SetOpacity(0);
+            } else {
+                global.cursor_spr.SetOpacity(0);
+            }
         }
     }
 }
@@ -533,55 +501,58 @@ fun refresh_callback() {
 Plymouth.SetRefreshFunction(refresh_callback);
 
 # LUKS password prompt
-entry_spr = NULL;
-prompt_spr = NULL;
-bullet_img = NULL;
-bullet_count = 0;
+global.entry_spr = NULL;
+global.prompt_spr = NULL;
+global.bullet_img = NULL;
+global.bullet_spr[0] = NULL;
+global.bullet_count = 0;
+global.entry_x = 0;
+global.entry_y = 0;
 
 fun hide_password_dialog() {
-    if (entry_spr) entry_spr.SetOpacity(0);
-    if (prompt_spr) prompt_spr.SetOpacity(0);
-    for (i = 0; i < bullet_count; i++) {
-        if (bullet_spr[i]) bullet_spr[i].SetOpacity(0);
+    if (global.entry_spr) global.entry_spr.SetOpacity(0);
+    if (global.prompt_spr) global.prompt_spr.SetOpacity(0);
+    for (local.i = 0; local.i < global.bullet_count; local.i++) {
+        if (global.bullet_spr[local.i]) global.bullet_spr[local.i].SetOpacity(0);
     }
 }
 
 fun display_password_callback(prompt, bullets) {
-    if (!initialized) init_variant(Math.Int(Math.Random() * variant_count));
-    if (!entry_spr) {
-        entry_img = Image("entry.png");
-        entry_spr = Sprite(entry_img);
-        entry_x = Math.Int((screen_w - entry_img.GetWidth()) / 2);
-        entry_y = base_y + word_h + 64;
-        entry_spr.SetPosition(entry_x, entry_y, 30);
-        bullet_img = Image("bullet.png");
+    if (!global.initialized) init_variant(Math.Int(Math.Random() * global.variant_count));
+    if (!global.entry_spr) {
+        local.entry_img = Image("entry.png");
+        global.entry_spr = Sprite(local.entry_img);
+        global.entry_x = Math.Int((global.screen_w - local.entry_img.GetWidth()) / 2);
+        global.entry_y = global.base_y + global.word_h + 64;
+        global.entry_spr.SetPosition(global.entry_x, global.entry_y, 30);
+        global.bullet_img = Image("bullet.png");
     }
 
-    entry_spr.SetOpacity(1);
+    global.entry_spr.SetOpacity(1);
 
     if (prompt && prompt != "") {
-        p_img = Image.Text(prompt, 0.8039, 0.8392, 0.9569, 1.0, "Sans 11");
-        if (!prompt_spr) prompt_spr = Sprite();
-        prompt_spr.SetImage(p_img);
-        prompt_spr.SetPosition(Math.Int((screen_w - p_img.GetWidth()) / 2), entry_y - 28, 30);
-        prompt_spr.SetOpacity(1);
+        local.p_img = Image.Text(prompt, 0.8039, 0.8392, 0.9569, 1.0, "Sans 11");
+        if (!global.prompt_spr) global.prompt_spr = Sprite();
+        global.prompt_spr.SetImage(local.p_img);
+        global.prompt_spr.SetPosition(Math.Int((global.screen_w - local.p_img.GetWidth()) / 2), global.entry_y - 28, 30);
+        global.prompt_spr.SetOpacity(1);
     }
 
-    max_bullets = 18;
-    shown = bullets;
-    if (shown > max_bullets) shown = max_bullets;
+    local.max_bullets = 18;
+    local.shown = bullets;
+    if (local.shown > local.max_bullets) local.shown = local.max_bullets;
 
-    for (i = 0; i < shown; i++) {
-        if (!bullet_spr[i]) {
-            bullet_spr[i] = Sprite(bullet_img);
-            bullet_spr[i].SetPosition(entry_x + 16 + i * 16, entry_y + 15, 35);
+    for (local.i = 0; local.i < local.shown; local.i++) {
+        if (!global.bullet_spr[local.i]) {
+            global.bullet_spr[local.i] = Sprite(global.bullet_img);
+            global.bullet_spr[local.i].SetPosition(global.entry_x + 16 + local.i * 16, global.entry_y + 15, 35);
         }
-        bullet_spr[i].SetOpacity(1);
+        global.bullet_spr[local.i].SetOpacity(1);
     }
-    for (i = shown; i < bullet_count; i++) {
-        if (bullet_spr[i]) bullet_spr[i].SetOpacity(0);
+    for (local.i = local.shown; local.i < global.bullet_count; local.i++) {
+        if (global.bullet_spr[local.i]) global.bullet_spr[local.i].SetOpacity(0);
     }
-    if (shown > bullet_count) bullet_count = shown;
+    if (local.shown > global.bullet_count) global.bullet_count = local.shown;
 }
 
 fun display_normal_callback() {
@@ -592,56 +563,57 @@ Plymouth.SetDisplayNormalFunction(display_normal_callback);
 Plymouth.SetDisplayPasswordFunction(display_password_callback);
 
 # System updates progress bar
-bar_bg_spr = NULL;
-bar_fg_spr = NULL;
-bar_fg_full = NULL;
+global.bar_bg_spr = NULL;
+global.bar_fg_spr = NULL;
+global.bar_fg_full = NULL;
 
 fun progress_callback(duration, progress) {
-    if (mode != "updates" && mode != "system-upgrade" && mode != "firmware-upgrade") return;
-    if (!initialized) init_variant(Math.Int(Math.Random() * variant_count));
-    if (!bar_bg_spr) {
-        bg_img = Image("bar_bg.png");
-        bar_fg_full = Image("bar_fg.png");
-        bar_x = Math.Int((screen_w - bg_img.GetWidth()) / 2);
-        bar_y = base_y + word_h + 52;
-        bar_bg_spr = Sprite(bg_img);
-        bar_bg_spr.SetPosition(bar_x, bar_y, 25);
-        bar_fg_spr = Sprite();
-        bar_fg_spr.SetPosition(bar_x, bar_y, 26);
+    local.m = Plymouth.GetMode();
+    if (local.m != "updates" && local.m != "system-upgrade" && local.m != "firmware-upgrade") return;
+    if (!global.initialized) init_variant(Math.Int(Math.Random() * global.variant_count));
+    if (!global.bar_bg_spr) {
+        local.bg_img = Image("bar_bg.png");
+        global.bar_fg_full = Image("bar_fg.png");
+        local.bar_x = Math.Int((global.screen_w - local.bg_img.GetWidth()) / 2);
+        local.bar_y = global.base_y + global.word_h + 52;
+        global.bar_bg_spr = Sprite(local.bg_img);
+        global.bar_bg_spr.SetPosition(local.bar_x, local.bar_y, 25);
+        global.bar_fg_spr = Sprite();
+        global.bar_fg_spr.SetPosition(local.bar_x, local.bar_y, 26);
     }
-    p = progress;
-    if (p < 0) p = 0;
-    if (p > 1) p = 1;
-    w = Math.Int(bar_fg_full.GetWidth() * p);
-    if (w > 0) {
-        bar_fg_spr.SetImage(bar_fg_full.Crop(0, 0, w, bar_fg_full.GetHeight()));
-        bar_fg_spr.SetOpacity(1);
+    local.p = progress;
+    if (local.p < 0) local.p = 0;
+    if (local.p > 1) local.p = 1;
+    local.w = Math.Int(global.bar_fg_full.GetWidth() * local.p);
+    if (local.w > 0) {
+        global.bar_fg_spr.SetImage(global.bar_fg_full.Crop(0, 0, local.w, global.bar_fg_full.GetHeight()));
+        global.bar_fg_spr.SetOpacity(1);
     } else {
-        bar_fg_spr.SetOpacity(0);
+        global.bar_fg_spr.SetOpacity(0);
     }
 }
 
 Plymouth.SetBootProgressFunction(progress_callback);
 
-msg_spr = NULL;
+global.msg_spr = NULL;
 
 fun message_callback(text) {
     if (!text || text == "") {
-        if (msg_spr) msg_spr.SetOpacity(0);
+        if (global.msg_spr) global.msg_spr.SetOpacity(0);
         return;
     }
-    if (!initialized) init_variant(Math.Int(Math.Random() * variant_count));
-    m_img = Image.Text(text, 0.6510, 0.6784, 0.7843, 1.0, "Sans 10");
-    if (!msg_spr) msg_spr = Sprite();
-    msg_spr.SetImage(m_img);
-    msg_spr.SetPosition(Math.Int((screen_w - m_img.GetWidth()) / 2), base_y + word_h + 120, 25);
-    msg_spr.SetOpacity(1);
+    if (!global.initialized) init_variant(Math.Int(Math.Random() * global.variant_count));
+    local.m_img = Image.Text(text, 0.6510, 0.6784, 0.7843, 1.0, "Sans 10");
+    if (!global.msg_spr) global.msg_spr = Sprite();
+    global.msg_spr.SetImage(local.m_img);
+    global.msg_spr.SetPosition(Math.Int((global.screen_w - local.m_img.GetWidth()) / 2), global.base_y + global.word_h + 120, 25);
+    global.msg_spr.SetOpacity(1);
 }
 
 Plymouth.SetMessageFunction(message_callback);
 
 fun quit_callback() {
-    if (cursor_spr) cursor_spr.SetOpacity(0);
+    if (global.cursor_spr) global.cursor_spr.SetOpacity(0);
 }
 
 Plymouth.SetQuitFunction(quit_callback);
@@ -751,7 +723,7 @@ def main() -> int:
     with open(os.path.join(wall_dir, "variant.count"), "w", encoding="utf-8") as f:
         f.write(count_str)
 
-    print(f"Built {total_ply_pngs} Plymouth PNGs ({total_ply_bytes / 1024:.1f} KiB) + {len(meta)} wallpapers in {BUILD_DIR}")
+    print(f"Built {total_ply_pngs} Plymouth RGBA PNGs ({total_ply_bytes / 1024:.1f} KiB) + {len(meta)} wallpapers in {BUILD_DIR}")
     return 0
 
 

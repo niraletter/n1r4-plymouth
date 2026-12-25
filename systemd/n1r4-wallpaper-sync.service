@@ -1,11 +1,10 @@
 [Unit]
 Description=Sync N1R4 desktop wallpaper with this boot's Plymouth variant
-PartOf=graphical-session.target
-After=graphical-session.target
+Before=graphical-session-pre.target niri.service
 
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/n1r4-sync-wallpaper
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=graphical-session-pre.target

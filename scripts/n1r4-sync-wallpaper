@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Sync desktop wallpaper to match the exact N1R4 Plymouth variant for this boot.
+# Runs BEFORE graphical-session-pre.target so Noctalia loads the right wallpaper
+# on frame 0 with ZERO transition.
 set -euo pipefail
 
 WALL_DIR="${N1R4_WALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/n1r4-plymouth/wallpapers}"
@@ -19,25 +21,52 @@ target="$WALL_DIR/n1r4-v${idx}.png"
 
 [[ -f "$target" ]] || { echo "n1r4-sync-wallpaper: missing $target" >&2; exit 1; }
 
-# 1. Noctalia (Niri / Wayland shell)
-if command -v noctalia >/dev/null 2>&1; then
-  for _ in $(seq 1 75); do
-    if noctalia msg wallpaper-get >/dev/null 2>&1; then
-      exec noctalia msg wallpaper-set "$target"
-    fi
-    sleep 0.2
-  done
+# 1. Noctalia: update state file BEFORE noctalia spawns -> instant frame-0 load, zero transition
+NOCTALIA_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/noctalia/settings.toml"
+if [[ -f "$NOCTALIA_STATE" ]]; then
+  python3 - "$NOCTALIA_STATE" "$target" <<'PY'
+import os, re, sys, tempfile
+
+state_path, target = sys.argv[1], sys.argv[2]
+with open(state_path, "r", encoding="utf-8") as f:
+    lines = f.read().splitlines(keepends=True)
+
+in_wall = False
+changed = False
+out = []
+for ln in lines:
+    stripped = ln.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        in_wall = stripped.startswith("[wallpaper.")
+    elif in_wall and re.match(r'^path\s*=\s*"', stripped):
+        new_ln = re.sub(r'^(\s*path\s*=\s*)"[^"]*"', lambda m: f'{m.group(1)}"{target}"', ln)
+        if new_ln != ln:
+            changed = True
+            ln = new_ln
+    out.append(ln)
+
+if changed:
+    d = os.path.dirname(state_path)
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".settings.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.writelines(out)
+    os.replace(tmp, state_path)
+PY
+  # If noctalia is not running yet (pre-login fast path), we're done — zero transition!
+  if ! pgrep -x noctalia >/dev/null 2>&1; then
+    exit 0
+  fi
+  # If noctalia IS already running (manual re-run), apply immediately
+  if command -v noctalia >/dev/null 2>&1 && noctalia msg wallpaper-get >/dev/null 2>&1; then
+    exec noctalia msg wallpaper-set "$target"
+  fi
+  exit 0
 fi
 
-# 2. awww / swww
+# 2. awww / swww (instant, no transition)
 for daemon in awww swww; do
-  if command -v "$daemon" >/dev/null 2>&1; then
-    for _ in $(seq 1 50); do
-      if "$daemon" query >/dev/null 2>&1; then
-        exec "$daemon" img "$target" --transition-type none
-      fi
-      sleep 0.2
-    done
+  if command -v "$daemon" >/dev/null 2>&1 && "$daemon" query >/dev/null 2>&1; then
+    exec "$daemon" img "$target" --transition-type none
   fi
 done
 
@@ -60,5 +89,4 @@ if command -v gsettings >/dev/null 2>&1 && [[ "${XDG_CURRENT_DESKTOP:-}" == *GNO
   exit 0
 fi
 
-echo "n1r4-sync-wallpaper: no supported wallpaper daemon found (selected $target)" >&2
-exit 1
+exit 0

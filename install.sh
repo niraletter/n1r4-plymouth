@@ -82,12 +82,18 @@ install_system() {
   echo "==> Installing boot_id variant picker..."
   install -Dm755 "$ROOT_DIR/scripts/n1r4-pick-variant" /usr/libexec/n1r4-pick-variant
   install -Dm644 "$ROOT_DIR/systemd/plymouth-n1r4-variant.service" /etc/systemd/system/plymouth-n1r4-variant.service
+  # Ensure shutdown/reboot/halt always receive this boot's exact boot_id variant
+  for unit in plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service; do
+    mkdir -p "/etc/systemd/system/${unit}.d"
+    printf '[Service]\nExecStartPost=-/usr/libexec/n1r4-pick-variant\n' \
+      > "/etc/systemd/system/${unit}.d/n1r4-variant.conf"
+  done
   # Retain final Plymouth frame on framebuffer until display manager / compositor takes DRM
   mkdir -p /etc/systemd/system/plymouth-quit.service.d
   printf '[Service]\nExecStart=\nExecStart=-/usr/bin/plymouth quit --retain-splash\n' \
     > /etc/systemd/system/plymouth-quit.service.d/n1r4-retain-splash.conf
   systemctl daemon-reload
-  systemctl enable plymouth-n1r4-variant.service
+  systemctl reenable plymouth-n1r4-variant.service
 
   # Install initramfs hook + activate theme
   if command -v dracut >/dev/null 2>&1 && [[ -d /usr/lib/dracut/modules.d ]]; then

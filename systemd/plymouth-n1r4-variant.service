@@ -1,0 +1,12 @@
+[Unit]
+Description=Send per-boot N1R4 variant to Plymouth
+DefaultDependencies=no
+After=plymouth-start.service plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service
+ConditionPathExists=/proc/sys/kernel/random/boot_id
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/n1r4-pick-variant
+
+[Install]
+WantedBy=plymouth-start.service plymouth-reboot.service plymouth-poweroff.service plymouth-halt.service

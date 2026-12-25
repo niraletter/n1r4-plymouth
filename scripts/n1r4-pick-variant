@@ -1,0 +1,20 @@
+#!/bin/sh
+# Deterministically pick variant 0..(N-1) from the kernel's per-boot random UUID
+# so Plymouth and the desktop wallpaper always show the exact same variant.
+
+COUNT_FILE="/usr/share/plymouth/themes/n1r4/variant.count"
+count=3
+if [ -r "$COUNT_FILE" ]; then
+    read -r count < "$COUNT_FILE" || count=3
+fi
+[ "$count" -gt 0 ] 2>/dev/null || count=3
+
+read -r id < /proc/sys/kernel/random/boot_id || exit 0
+hex=$(printf '%.2s' "$id")
+v=$(( 0x$hex % count ))
+
+if [ -x /usr/bin/plymouth ]; then
+    exec /usr/bin/plymouth update --status="n1r4:$v"
+elif [ -x /bin/plymouth ]; then
+    exec /bin/plymouth update --status="n1r4:$v"
+fi

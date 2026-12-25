@@ -1,0 +1,7 @@
+#!/usr/bin/ash
+
+run_hook() {
+    if [ -x /usr/libexec/n1r4-pick-variant ]; then
+        /usr/libexec/n1r4-pick-variant >/dev/null 2>&1 &
+    fi
+}

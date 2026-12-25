@@ -1,0 +1,21 @@
+#!/bin/bash
+
+build() {
+    add_file /usr/libexec/n1r4-pick-variant /usr/libexec/n1r4-pick-variant 755
+
+    # Systemd initramfs (sd-plymouth / systemd hook)
+    if [[ -f /etc/systemd/system/plymouth-n1r4-variant.service ]]; then
+        add_systemd_unit plymouth-n1r4-variant.service
+        add_symlink /usr/lib/systemd/system/plymouth-start.service.wants/plymouth-n1r4-variant.service ../plymouth-n1r4-variant.service
+    fi
+
+    # Busybox initramfs fallback
+    add_runscript
+}
+
+help() {
+    cat <<HELPEOF
+Sends the per-boot N1R4 variant derived from /proc/sys/kernel/random/boot_id to Plymouth.
+Place after 'plymouth' in mkinitcpio HOOKS.
+HELPEOF
+}
